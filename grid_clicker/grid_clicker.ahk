@@ -21,7 +21,10 @@ global ctrlSaved := Integer(IniRead(iniFile, "Combo", "ctrl", "1"))
 global shiftSaved := Integer(IniRead(iniFile, "Combo", "shift", "0"))
 global altSaved := Integer(IniRead(iniFile, "Combo", "alt", "0"))
 global clickSaved := IniRead(iniFile, "Combo", "click", "left")
-global sleepSaved := Integer(IniRead(iniFile, "Prefs", "sleep", "180"))
+global sleepSaved        := Integer(IniRead(iniFile, "Prefs", "sleep",         "180"))
+global repeatSaved       := Integer(IniRead(iniFile, "Prefs", "repeat",        "1"))
+global pauseEnabledSaved := Integer(IniRead(iniFile, "Prefs", "pause_enabled", "0"))
+global pauseEverySaved   := Integer(IniRead(iniFile, "Prefs", "pause_every",   "20"))
 global stopKeySaved := IniRead(iniFile, "Prefs", "stop_key", "Alt+Z")
 global winXSaved := Integer(IniRead(iniFile, "Window", "x", "-1"))
 global winYSaved := Integer(IniRead(iniFile, "Window", "y", "-1"))
@@ -91,7 +94,14 @@ myGui.Add("Text", "xm y+6 cNavy", "▸ Paramètres")
 myGui.Add("Text", "xm y+4 0x200", "Délai entre clics (ms) :")
 global sleepEdit := myGui.Add("Edit", "x+8 w70 Center", sleepSaved)
 
-myGui.Add("Text", "xm y+6 0x200", "Touche d'arrêt :")
+myGui.Add("Text", "xm y+6 0x200", "Répétitions par cellule :")
+global repeatEdit := myGui.Add("Edit", "x+8 w50 Center", repeatSaved)
+
+global pauseChk  := myGui.Add("CheckBox", "xm y+8 Checked" pauseEnabledSaved, "Pause toutes les")
+global pauseEdit := myGui.Add("Edit", "x+8 w50 Center", pauseEverySaved)
+myGui.Add("Text", "x+6 0x200", "cellules")
+
+myGui.Add("Text", "xm y+8 0x200", "Touche d'arrêt :")
 global stopKeyDrop := myGui.Add("DropDownList", "x+8 w130", stopKeyList)
 stopKeyDrop.Value := FindInList(stopKeyList, stopKeySaved)
 stopKeyDrop.OnEvent("Change", OnStopKeyChange)
@@ -151,7 +161,7 @@ UpdateComboLabel() {
 
 SavePrefs() {
     global iniFile, zx1, zy1, zx2, zy2, colsEdit, rowsEdit
-    global ctrlChk, shiftChk, altChk, clickLeftRad, sleepEdit, stopKeyDrop, stopKeyList
+    global ctrlChk, shiftChk, altChk, clickLeftRad, sleepEdit, repeatEdit, pauseChk, pauseEdit, stopKeyDrop, stopKeyList
     IniWrite zx1, iniFile, "Zone", "x1"
     IniWrite zy1, iniFile, "Zone", "y1"
     IniWrite zx2, iniFile, "Zone", "x2"
@@ -162,7 +172,10 @@ SavePrefs() {
     IniWrite shiftChk.Value, iniFile, "Combo", "shift"
     IniWrite altChk.Value, iniFile, "Combo", "alt"
     IniWrite (clickLeftRad.Value ? "left" : "right"), iniFile, "Combo", "click"
-    IniWrite sleepEdit.Value, iniFile, "Prefs", "sleep"
+    IniWrite sleepEdit.Value,  iniFile, "Prefs", "sleep"
+    IniWrite repeatEdit.Value, iniFile, "Prefs", "repeat"
+    IniWrite pauseChk.Value,   iniFile, "Prefs", "pause_enabled"
+    IniWrite pauseEdit.Value,  iniFile, "Prefs", "pause_every"
     IniWrite stopKeyList[stopKeyDrop.Value], iniFile, "Prefs", "stop_key"
 }
 
@@ -306,7 +319,7 @@ DrawRect() {
 ; ===========================================================
 
 StartMacro(*) {
-    global running, zx1, zy1, zx2, zy2, colsEdit, rowsEdit, sleepEdit
+    global running, zx1, zy1, zx2, zy2, colsEdit, rowsEdit, sleepEdit, repeatEdit, pauseChk, pauseEdit
     global ctrlChk, shiftChk, altChk, clickLeftRad
 
     if zx1 = 0 && zx2 = 0 {
@@ -321,7 +334,10 @@ StartMacro(*) {
         return
     }
 
-    sleepMs := Max(Integer(sleepEdit.Value), 0)
+    sleepMs      := Max(Integer(sleepEdit.Value), 0)
+    repeat       := Max(Integer(repeatEdit.Value), 1)
+    pauseEnabled := pauseChk.Value
+    pauseEvery   := Max(Integer(pauseEdit.Value), 1)
     SavePrefs()
 
     ; Construction dynamique des touches modificatrices
@@ -343,7 +359,7 @@ StartMacro(*) {
     preClickDelay := 40
 
     running := true
-    AppendLog("▶ Lancer — " cols "×" rows " — délai " sleepMs "ms — " comboEdit.Value)
+    AppendLog("▶ Lancer — " cols "×" rows " — ×" repeat " / cellule — délai " sleepMs "ms — " comboEdit.Value)
 
     ; Clic gauche simple au centre de la zone pour donner le focus à POE
     ; (le bouton "Lancer" ayant mis AHK au premier plan)
@@ -357,6 +373,8 @@ StartMacro(*) {
         Send modDown
     }
 
+    cellCount := 0
+
     try {
         loop rows {
             r := A_Index
@@ -368,10 +386,35 @@ StartMacro(*) {
                 cy := Round(zy1 + cellH / 2 + (r - 1) * cellH)
                 AppendLog("[" r "," c "]  Move → (" cx ", " cy ")")
                 MouseMove cx, cy, 0
-                Sleep preClickDelay
-                AppendLog("[" r "," c "]  Click " clickType)
-                Click clickType
-                Sleep sleepMs
+                Loop repeat {
+                    if !running
+                        break
+                    Sleep preClickDelay
+                    AppendLog("[" r "," c "]  Click " clickType " ×" A_Index)
+                    Click clickType
+                    Sleep sleepMs
+                }
+
+                if !running
+                    break
+
+                cellCount++
+                if pauseEnabled && Mod(cellCount, pauseEvery) = 0 {
+                    ; Relâche les modificateurs avant d'afficher le dialogue
+                    if modDown != ""
+                        Send modUp
+                    ReleaseModifiers()
+                    AppendLog("⏸ Pause — " cellCount " cellules traitées")
+                    result := MsgBox("Pause — " cellCount " cellules traitées.`n`nContinuer ou arrêter ?",
+                        "Grid Clicker — Pause", "YesNo")
+                    if result = "No" {
+                        running := false
+                        break
+                    }
+                    ; Réenclenche les modificateurs avant de reprendre
+                    if modDown != ""
+                        Send modDown
+                }
             }
             if !running
                 break
