@@ -3,6 +3,8 @@
 
 global running := false
 
+count := 20
+
 +F1:: {
     global running
     running := true
